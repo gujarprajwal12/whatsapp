@@ -2,6 +2,8 @@ package com.psg.whatsapp
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -18,21 +20,26 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.psg.whatsapp.ui.theme.WhatsAppTheme
+import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
 class MainActivity : ComponentActivity() {
@@ -41,8 +48,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             WhatsAppTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    WhatsAppSenderScreen(modifier = Modifier.padding(innerPadding))
+                val snackbarHostState = remember { SnackbarHostState() }
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    snackbarHost = { SnackbarHost(snackbarHostState) }
+                ) { innerPadding ->
+                    WhatsAppSenderScreen(
+                        modifier = Modifier.padding(innerPadding),
+                        snackbarHostState = snackbarHostState
+                    )
                 }
             }
         }
@@ -50,8 +64,12 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun WhatsAppSenderScreen(modifier: Modifier = Modifier) {
+fun WhatsAppSenderScreen(
+    modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() }
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var phoneNumber by remember { mutableStateOf("") }
     var message by remember { mutableStateOf(" Hi") }
 
@@ -76,17 +94,17 @@ fun WhatsAppSenderScreen(modifier: Modifier = Modifier) {
         
         OutlinedTextField(
             value = phoneNumber,
-            onValueChange = { 
-                if (it.length <= 10 && it.all { char -> char.isDigit() }) {
-                    phoneNumber = it 
+            onValueChange = { input ->
+                val maxLength = if (input.startsWith("+91")) 13 else 10
+                if (input.length <= maxLength && input.all { char -> char.isDigit() || char == '+' }) {
+                    phoneNumber = input
                 }
             },
             label = { Text("Phone Number") },
-            placeholder = { Text("Enter 10 digits") },
-            prefix = { Text("+91 ") },
+            placeholder = { Text("e.g. 9876543210 or +91...") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
         )
         
         Spacer(modifier = Modifier.height(16.dp))
@@ -103,11 +121,22 @@ fun WhatsAppSenderScreen(modifier: Modifier = Modifier) {
         
         Button(
             onClick = {
-                if (phoneNumber.length == 10) {
-                    sendWhatsAppMessage(context, "91$phoneNumber", message)
-                } else {
-                    Toast.makeText(context, "Please enter a valid 10-digit number", Toast.LENGTH_SHORT).show()
+                if (!isInternetAvailable(context)) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("No internet connection")
+                    }
+                    return@Button
                 }
+
+                val clean = phoneNumber.replace("\\D".toRegex(), "")
+                if (clean.isEmpty()) {
+                    Toast.makeText(context, "Please enter a phone number", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                
+                // If user enters exactly 10 digits, default to India (+91)
+                val finalNumber = if (clean.length == 10) "91$clean" else clean
+                sendWhatsAppMessage(context, finalNumber, message)
             },
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium
@@ -118,6 +147,16 @@ fun WhatsAppSenderScreen(modifier: Modifier = Modifier) {
                 fontSize = 16.sp
             )
         }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Text(
+            text = "Version 0.1",
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        )
     }
 }
 
@@ -161,5 +200,17 @@ fun sendWhatsAppMessage(context: Context, number: String, msg: String) {
 fun WhatsAppSenderPreview() {
     WhatsAppTheme {
         WhatsAppSenderScreen()
+    }
+}
+
+fun isInternetAvailable(context: Context): Boolean {
+    val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val network = connectivityManager.activeNetwork ?: return false
+    val activeNetwork = connectivityManager.getNetworkCapabilities(network) ?: return false
+    return when {
+        activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> true
+        activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> true
+        activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> true
+        else -> false
     }
 }
